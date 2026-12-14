@@ -28,6 +28,16 @@ public class GameScreen extends JPanel implements Runnable {
     private boolean leftHeld = false;
     private boolean rightHeld = false;
 
+    private double hookNormX = 0.0;
+    private double hookNormY = 0.0;
+    private final double hookSpeed = 0.035;
+    private final double hookRadiusRatio = 0.045;
+
+    private int battleTimer = 0;
+    private int maxBattleTime = 600; // 10 seconds at 60 fps
+    private int hookHP = 20;
+    private int maxHookHP = 20;
+
     public GameScreen() {
         setPreferredSize(new Dimension(960,640));
         setBackground(new Color(6,22,40));
@@ -79,7 +89,48 @@ public class GameScreen extends JPanel implements Runnable {
                     fishingPhase = FishingPhase.IDLE;
                     dialougeText = "* It got away... Press ENTER to cast again";
                 }
+            } else if (fishingPhase == FishingPhase.BATTLING) {
+                updateBattle();
             }
+        }
+    }
+
+    private void startBattle() {
+        fishingPhase = FishingPhase.BATTLING;
+        clearHeldKeys();
+        hookNormX = 0.0;
+        hookNormY = 0.0;
+        maxBattleTime = 600;
+        battleTimer = maxBattleTime;
+        maxHookHP = 20;
+        hookHP = maxHookHP;
+        dialougeText = "Get Ready! Use WASD or Arrows to dodge";
+    }
+
+    private void updateBattle() {
+        double dx = 0;
+        double dy = 0;
+        if (upHeld) dy -= 1;
+        if (downHeld) dy += 1;
+        if (leftHeld) dx -= 1;
+        if (rightHeld) dx += 1;
+
+        if (dx != 0 && dy != 0) {
+           double inv = 1.0 / Math.sqrt(2.0);
+           dx *= inv;
+           dy *= inv;
+        }
+
+        double limit = 1.0 - hookRadiusRatio;
+        hookNormX = Math.max(-limit, Math.min(limit, hookNormX + dx * hookSpeed));
+        hookNormY = Math.max(-limit, Math.min(limit, hookNormX + dy * hookSpeed));
+
+        if (battleTimer > 0) {
+            battleTimer--;
+        } else {
+            fishingPhase = FishingPhase.CAUGHT;
+            clearHeldKeys();
+            dialougeText = "* Gottem, press Enter to reel it in";
         }
     }
 
@@ -92,7 +143,7 @@ public class GameScreen extends JPanel implements Runnable {
         if (currentState == GameState.MENU) {
             selectedIndex = (selectedIndex - 1 + mainMenuOptions.length) % mainMenuOptions.length;
         } else if (currentState == GameState.PLAYING && isPaused) {
-            pauseIndex = (pauseIndex - 1) % pauseOptions.length;
+            pauseIndex = (pauseIndex - 1 + pauseOptions.length) % pauseOptions.length;
         }
         repaint();
     }
@@ -130,14 +181,14 @@ public class GameScreen extends JPanel implements Runnable {
     }
 
     public void onDownReleased() {
-        upHeld = false;
+        downHeld = false;
     }
 
     public void onLeftReleased() {
-        upHeld = false;
+        leftHeld = false;
     }
     public void onRightReleased() {
-        upHeld = false;
+        rightHeld = false;
     }
 
     public void onDown() {
@@ -173,6 +224,8 @@ public class GameScreen extends JPanel implements Runnable {
                     fishingPhase = FishingPhase.WAITING;
                     biteTimer = 120 + (int)(Math.random() * 180); // 2 to 5 seconds
                     dialougeText = "* Hooked! Dodge to reel it in!";
+                } else if (fishingPhase == FishingPhase.BITE_ALERT) {
+                    startBattle();
                 } else if (fishingPhase == FishingPhase.CAUGHT) {
                     resetFishingRound();
                 }
@@ -191,8 +244,6 @@ public class GameScreen extends JPanel implements Runnable {
         }
         repaint();
     }
-
-
 
     // --- Window Rendering ---
     @Override
@@ -366,6 +417,10 @@ public class GameScreen extends JPanel implements Runnable {
             }
         }
 
+        if (fishingPhase == FishingPhase.BATTLING) {
+            drawBattleBox(g2d, w, boxY);
+        }
+
         // Bottom dialouge box
         int boxWidth = w - (boxMargin * 2);
         g2d.setColor(Color.BLACK);
@@ -409,6 +464,49 @@ public class GameScreen extends JPanel implements Runnable {
         }
     }
 
+    private void drawBattleBox(Graphics2D g2d, int w, int dialogueTopY) {
+        int hudReserve = 34;
+        int usableH = Math.max(120, dialogueTopY - hudReserve);
+        int arenaSize = (int) (Math.min(w * 0.85, usableH) * 0.72);
+        int arenaX = (w - arenaSize) / 2;
+        int arenaY = (usableH - arenaSize) / 2;
+        int strokeW = Math.max(3, arenaSize / 65);
+
+        // black box with white border
+        g2d.setColor(Color.black);
+        g2d.fillRect(arenaX, arenaY, arenaSize, arenaSize);
+        g2d.setColor(Color.WHITE);
+        g2d.setStroke(new BasicStroke(strokeW));
+        g2d.drawRect(arenaX, arenaY, arenaSize, arenaSize);
+
+        // Hook position in pixels from -1, 1
+        int half = (arenaSize / 2) - strokeW;
+        int cx = arenaX + arenaSize / 2;
+        int cy = arenaY + arenaSize / 2;
+        int hookR = Math.max(5, (int) (half * hookRadiusRatio));
+        int hx = cx + (int) (hookNormX * half);
+        int hy = cy + (int) (hookNormY * half);
+
+        g2d.setColor(new Color(100, 220, 255));
+        g2d.fillOval(hx - hookR, hy - hookR, hookR * 2, hookR * 2);
+
+        // HP bar (left) & survival timer bar (right) beneath arena
+        int barY = arenaY + arenaSize + 10;
+        int barW = arenaSize / 3;
+        int barH = 12;
+
+        g2d.setColor(Color.RED);
+        g2d.fillRect(arenaX, barY, barW, barH);
+        g2d.setColor(Color.YELLOW);
+        g2d.fillRect(arenaX, barY, (int) (barW * ((double) hookHP / maxHookHP)), barH);
+
+        int timeX = arenaX + arenaSize - barW;
+        g2d.setColor(Color.DARK_GRAY);
+        g2d.fillRect(timeX, barY, barW, barH);
+        g2d.setColor(Color.CYAN);
+        g2d.fillRect(timeX, barY, (int) (barW * (1.0 -(double) battleTimer / maxBattleTime)), barH);
+    }
+
     private void drawPlaceholderOptions(Graphics2D g2d) {
         g2d.setColor(new Color(235, 248, 255));
         g2d.setFont(new Font("SansSerif", Font.BOLD, 24));
@@ -429,8 +527,6 @@ public class GameScreen extends JPanel implements Runnable {
         leftHeld = false;
         rightHeld = false;
     }
-
-
 }
 
 
